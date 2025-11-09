@@ -1,0 +1,1398 @@
+<!doctype html>
+<html lang="pt-BR">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistema de Controle de Vendas</title>
+  <script src="/_sdk/data_sdk.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      box-sizing: border-box;
+    }
+    
+    * {
+      box-sizing: border-box;
+    }
+
+    .fade-in {
+      animation: fadeIn 0.3s ease-in;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .loading-spinner {
+      border: 3px solid rgba(255, 255, 255, 0.3);
+      border-radius: 50%;
+      border-top: 3px solid white;
+      width: 20px;
+      height: 20px;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    .card-hover {
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .card-hover:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      ring: 2px;
+    }
+
+    .chart-container {
+      position: relative;
+      height: 300px;
+    }
+
+    .image-preview {
+      width: 100%;
+      height: 200px;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+
+    .upload-area {
+      border: 2px dashed #f9a8d4;
+      border-radius: 12px;
+      padding: 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+
+    .upload-area:hover {
+      border-color: #d946ef;
+      background-color: #fdf2f8;
+    }
+  </style>
+  <style>@view-transition { navigation: auto; }</style>
+ </head>
+ <body class="min-h-full">
+  <div id="app" class="min-h-full"></div>
+  <script>
+    const defaultConfig = {
+      background_color: "#fff0f6",
+      surface_color: "#ffffff",
+      text_color: "#4a1942",
+      primary_action_color: "#d946ef",
+      secondary_action_color: "#ec4899",
+      font_family: "Inter",
+      font_size: 16,
+      system_title: "BemMeQuero",
+      business_name: "BemMeQuero"
+    };
+
+    let config = { ...defaultConfig };
+    let allData = [];
+    let currentView = 'login';
+    let isAuthenticated = false;
+    let salesChart = null;
+    let categoryChart = null;
+    let selectedImageData = null;
+
+    const CREDENTIALS = {
+      username: 'admin',
+      password: 'admin123'
+    };
+
+    const SIZES = {
+      'Lingeries': ['PP', 'P', 'M', 'G', 'GG', 'XG', 'Único'],
+      'Pijamas': ['PP', 'P', 'M', 'G', 'GG', 'XG'],
+      'Sexshop': ['Único'],
+      'Cestas': ['Único'],
+      'Mimos Românticos': ['Único'],
+      'Outros': ['Único']
+    };
+
+    const dataHandler = {
+      onDataChanged(data) {
+        allData = data;
+        if (isAuthenticated) {
+          renderCurrentView();
+        }
+      }
+    };
+
+    async function initApp() {
+      const initResult = await window.dataSdk.init(dataHandler);
+      if (!initResult.isOk) {
+        console.error("Erro ao inicializar SDK");
+        return;
+      }
+
+      await window.elementSdk.init({
+        defaultConfig,
+        onConfigChange: async (newConfig) => {
+          config = newConfig;
+          applyStyles();
+          renderCurrentView();
+        },
+        mapToCapabilities: (cfg) => ({
+          recolorables: [
+            {
+              get: () => cfg.background_color || defaultConfig.background_color,
+              set: (value) => {
+                cfg.background_color = value;
+                window.elementSdk.setConfig({ background_color: value });
+              }
+            },
+            {
+              get: () => cfg.surface_color || defaultConfig.surface_color,
+              set: (value) => {
+                cfg.surface_color = value;
+                window.elementSdk.setConfig({ surface_color: value });
+              }
+            },
+            {
+              get: () => cfg.text_color || defaultConfig.text_color,
+              set: (value) => {
+                cfg.text_color = value;
+                window.elementSdk.setConfig({ text_color: value });
+              }
+            },
+            {
+              get: () => cfg.primary_action_color || defaultConfig.primary_action_color,
+              set: (value) => {
+                cfg.primary_action_color = value;
+                window.elementSdk.setConfig({ primary_action_color: value });
+              }
+            },
+            {
+              get: () => cfg.secondary_action_color || defaultConfig.secondary_action_color,
+              set: (value) => {
+                cfg.secondary_action_color = value;
+                window.elementSdk.setConfig({ secondary_action_color: value });
+              }
+            }
+          ],
+          borderables: [],
+          fontEditable: {
+            get: () => cfg.font_family || defaultConfig.font_family,
+            set: (value) => {
+              cfg.font_family = value;
+              window.elementSdk.setConfig({ font_family: value });
+            }
+          },
+          fontSizeable: {
+            get: () => cfg.font_size || defaultConfig.font_size,
+            set: (value) => {
+              cfg.font_size = value;
+              window.elementSdk.setConfig({ font_size: value });
+            }
+          }
+        }),
+        mapToEditPanelValues: (cfg) => new Map([
+          ["system_title", cfg.system_title || defaultConfig.system_title],
+          ["business_name", cfg.business_name || defaultConfig.business_name]
+        ])
+      });
+
+      applyStyles();
+      renderCurrentView();
+    }
+
+    function applyStyles() {
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const fontFamily = config.font_family || defaultConfig.font_family;
+      const baseFontStack = 'system-ui, -apple-system, sans-serif';
+      
+      document.body.style.backgroundColor = config.background_color || defaultConfig.background_color;
+      document.body.style.color = config.text_color || defaultConfig.text_color;
+      document.body.style.fontFamily = `${fontFamily}, ${baseFontStack}`;
+      document.body.style.fontSize = `${baseSize}px`;
+    }
+
+    function formatCurrency(value) {
+      return new Intl.NumberFormat('pt-BR', {
+        style: 'currency',
+        currency: 'BRL'
+      }).format(value);
+    }
+
+    function parseCurrency(value) {
+      return parseFloat(value.replace(/[^\d,]/g, '').replace(',', '.')) || 0;
+    }
+
+    function applyCurrencyMask(input) {
+      let value = input.value.replace(/\D/g, '');
+      value = (parseInt(value) / 100).toFixed(2);
+      input.value = formatCurrency(value);
+    }
+
+    function renderCurrentView() {
+      const app = document.getElementById('app');
+      
+      if (!isAuthenticated) {
+        app.innerHTML = renderLogin();
+      } else {
+        switch(currentView) {
+          case 'dashboard':
+            app.innerHTML = renderDashboard();
+            setTimeout(() => {
+              renderCharts();
+            }, 100);
+            break;
+          case 'products':
+            app.innerHTML = renderProducts();
+            break;
+          case 'inventory':
+            app.innerHTML = renderInventory();
+            break;
+          case 'sales':
+            app.innerHTML = renderSales();
+            break;
+          case 'add-product':
+            app.innerHTML = renderAddProduct();
+            setupImageUpload();
+            break;
+          case 'add-sale':
+            app.innerHTML = renderAddSale();
+            break;
+        }
+      }
+    }
+
+    function renderLogin() {
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const systemTitle = config.system_title || defaultConfig.system_title;
+      
+      return `
+        <div class="min-h-full flex items-center justify-center p-4" style="background: linear-gradient(135deg, #fce7f3 0%, #fbcfe8 50%, #f9a8d4 100%);">
+          <div class="w-full max-w-md p-8 rounded-3xl shadow-2xl fade-in" style="background: linear-gradient(135deg, ${surfaceColor} 0%, #fdf2f8 100%); border: 3px solid #f9a8d4;">
+            <div class="text-center mb-8">
+              <div style="font-size: ${baseSize * 4}px; margin-bottom: 16px; filter: drop-shadow(0 4px 6px rgba(236, 72, 153, 0.3));">💖</div>
+              <h1 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin-bottom: 8px; background: linear-gradient(135deg, #d946ef, #ec4899); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">${systemTitle}</h1>
+              <p style="font-size: ${baseSize * 0.9}px; color: ${textColor}; opacity: 0.7;">Faça login para acessar o sistema</p>
+            </div>
+            
+            <form id="loginForm" onsubmit="handleLogin(event)">
+              <div class="mb-4">
+                <label for="username" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 600;">✨ Usuário</label>
+                <input 
+                  type="text" 
+                  id="username" 
+                  required
+                  style="width: 100%; padding: 14px; border: 2px solid #f9a8d4; border-radius: 12px; font-size: ${baseSize}px; color: ${textColor}; background-color: #fdf2f8; transition: all 0.3s;"
+                  placeholder="Digite seu usuário"
+                  onfocus="this.style.borderColor='${primaryColor}'; this.style.boxShadow='0 0 0 3px rgba(217, 70, 239, 0.1)';"
+                  onblur="this.style.borderColor='#f9a8d4'; this.style.boxShadow='none';"
+                />
+              </div>
+              
+              <div class="mb-6">
+                <label for="password" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 600;">🔒 Senha</label>
+                <input 
+                  type="password" 
+                  id="password" 
+                  required
+                  style="width: 100%; padding: 14px; border: 2px solid #f9a8d4; border-radius: 12px; font-size: ${baseSize}px; color: ${textColor}; background-color: #fdf2f8; transition: all 0.3s;"
+                  placeholder="Digite sua senha"
+                  onfocus="this.style.borderColor='${primaryColor}'; this.style.boxShadow='0 0 0 3px rgba(217, 70, 239, 0.1)';"
+                  onblur="this.style.borderColor='#f9a8d4'; this.style.boxShadow='none';"
+                />
+              </div>
+              
+              <div id="loginError" style="display: none; padding: 14px; background: linear-gradient(135deg, #fecdd3, #fda4af); border-radius: 12px; margin-bottom: 16px; border: 2px solid #f87171;">
+                <p style="font-size: ${baseSize * 0.85}px; color: #7f1d1d; font-weight: 600; text-align: center;">💔 Usuário ou senha incorretos</p>
+              </div>
+              
+              <button 
+                type="submit" 
+                id="loginButton"
+                style="width: 100%; padding: 16px; background: linear-gradient(135deg, ${primaryColor}, #ec4899); color: white; border: none; border-radius: 12px; font-size: ${baseSize * 1.1}px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.4); transition: all 0.3s;"
+                onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 16px rgba(217, 70, 239, 0.5)';"
+                onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 12px rgba(217, 70, 239, 0.4)';"
+              >
+                💖 Entrar
+              </button>
+            </form>
+            
+            <div class="mt-6 p-4 rounded-xl" style="background: linear-gradient(135deg, #fce7f3, #fbcfe8); border: 2px dashed #f9a8d4;">
+              <p style="font-size: ${baseSize * 0.8}px; color: ${textColor}; opacity: 0.8; text-align: center; font-weight: 500;">
+                ✨ Usuário: <strong>admin</strong> | Senha: <strong>admin123</strong>
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function handleLogin(event) {
+      event.preventDefault();
+      
+      const username = document.getElementById('username').value;
+      const password = document.getElementById('password').value;
+      const errorDiv = document.getElementById('loginError');
+      const loginButton = document.getElementById('loginButton');
+      
+      loginButton.disabled = true;
+      loginButton.innerHTML = '<div class="loading-spinner" style="margin: 0 auto;"></div>';
+      
+      setTimeout(() => {
+        if (username === CREDENTIALS.username && password === CREDENTIALS.password) {
+          isAuthenticated = true;
+          currentView = 'dashboard';
+          renderCurrentView();
+        } else {
+          errorDiv.style.display = 'block';
+          loginButton.disabled = false;
+          loginButton.innerHTML = '💖 Entrar';
+        }
+      }, 500);
+    }
+
+    function renderNavigation() {
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      const secondaryColor = config.secondary_action_color || defaultConfig.secondary_action_color;
+      const businessName = config.business_name || defaultConfig.business_name;
+      
+      const navItems = [
+        { id: 'dashboard', icon: '📊', label: 'Dashboard' },
+        { id: 'products', icon: '📦', label: 'Produtos' },
+        { id: 'inventory', icon: '📋', label: 'Estoque' },
+        { id: 'sales', icon: '💰', label: 'Vendas' }
+      ];
+      
+      return `
+        <nav style="background: linear-gradient(135deg, ${surfaceColor} 0%, #fdf2f8 100%); padding: 20px 24px; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.15); border-bottom: 3px solid #f9a8d4;">
+          <div style="max-width: 1400px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+            <div>
+              <h1 style="font-size: ${baseSize * 1.75}px; color: ${textColor}; font-weight: 700; margin: 0; background: linear-gradient(135deg, #d946ef, #ec4899); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; filter: drop-shadow(0 2px 4px rgba(217, 70, 239, 0.2));">💖 ${businessName}</h1>
+            </div>
+            
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              ${navItems.map(item => `
+                <button 
+                  onclick="navigateTo('${item.id}')"
+                  style="padding: 12px 24px; background: ${currentView === item.id ? `linear-gradient(135deg, ${primaryColor}, ${secondaryColor})` : 'transparent'}; color: ${currentView === item.id ? 'white' : textColor}; border: 2px solid ${currentView === item.id ? primaryColor : '#f9a8d4'}; border-radius: 12px; font-size: ${baseSize * 0.9}px; font-weight: 600; cursor: pointer; transition: all 0.3s; box-shadow: ${currentView === item.id ? '0 4px 8px rgba(217, 70, 239, 0.3)' : 'none'};"
+                  onmouseover="if('${currentView}' !== '${item.id}') { this.style.backgroundColor='#fdf2f8'; this.style.borderColor='${primaryColor}'; }"
+                  onmouseout="if('${currentView}' !== '${item.id}') { this.style.backgroundColor='transparent'; this.style.borderColor='#f9a8d4'; }"
+                >
+                  ${item.icon} ${item.label}
+                </button>
+              `).join('')}
+              
+              <button 
+                onclick="logout()"
+                style="padding: 12px 24px; background-color: transparent; color: ${textColor}; border: 2px solid #f9a8d4; border-radius: 12px; font-size: ${baseSize * 0.9}px; font-weight: 600; cursor: pointer; transition: all 0.3s;"
+                onmouseover="this.style.backgroundColor='#fef2f2'; this.style.borderColor='#fca5a5';"
+                onmouseout="this.style.backgroundColor='transparent'; this.style.borderColor='#f9a8d4';"
+              >
+                🚪 Sair
+              </button>
+            </div>
+          </div>
+        </nav>
+      `;
+    }
+
+    function navigateTo(view) {
+      currentView = view;
+      renderCurrentView();
+    }
+
+    function logout() {
+      isAuthenticated = false;
+      currentView = 'login';
+      renderCurrentView();
+    }
+
+    function renderDashboard() {
+      const products = allData.filter(item => item.type === 'product');
+      const sales = allData.filter(item => item.type === 'sale');
+      
+      const totalSales = sales.reduce((sum, sale) => sum + (sale.totalAmount || 0), 0);
+      const totalCost = sales.reduce((sum, sale) => sum + (sale.totalCost || 0), 0);
+      const profit = totalSales - totalCost;
+      const lowStockProducts = products.filter(p => p.stock < 5);
+      
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 1400px; margin: 0 auto; padding: 24px;">
+          <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin-bottom: 24px;">Dashboard</h2>
+          
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 32px;">
+            <div class="card-hover" style="background: linear-gradient(135deg, ${surfaceColor}, #fdf2f8); padding: 24px; border-radius: 16px; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.15); border: 2px solid #fbcfe8;">
+              <div style="font-size: ${baseSize * 2.5}px; margin-bottom: 8px; filter: drop-shadow(0 2px 4px rgba(217, 70, 239, 0.3));">💵</div>
+              <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 8px; font-weight: 600;">Vendas Totais</p>
+              <p style="font-size: ${baseSize * 1.75}px; color: ${primaryColor}; font-weight: 700;">${formatCurrency(totalSales)}</p>
+            </div>
+            
+            <div class="card-hover" style="background: linear-gradient(135deg, ${surfaceColor}, #fdf2f8); padding: 24px; border-radius: 16px; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.15); border: 2px solid #fbcfe8;">
+              <div style="font-size: ${baseSize * 2.5}px; margin-bottom: 8px; filter: drop-shadow(0 2px 4px rgba(16, 185, 129, 0.3));">📈</div>
+              <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 8px; font-weight: 600;">Lucro Líquido</p>
+              <p style="font-size: ${baseSize * 1.75}px; color: ${profit >= 0 ? '#10b981' : '#ef4444'}; font-weight: 700;">${formatCurrency(profit)}</p>
+            </div>
+            
+            <div class="card-hover" style="background: linear-gradient(135deg, ${surfaceColor}, #fdf2f8); padding: 24px; border-radius: 16px; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.15); border: 2px solid #fbcfe8;">
+              <div style="font-size: ${baseSize * 2.5}px; margin-bottom: 8px; filter: drop-shadow(0 2px 4px rgba(217, 70, 239, 0.3));">📦</div>
+              <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 8px; font-weight: 600;">Produtos Cadastrados</p>
+              <p style="font-size: ${baseSize * 1.75}px; color: ${textColor}; font-weight: 700;">${products.length}</p>
+            </div>
+            
+            <div class="card-hover" style="background: linear-gradient(135deg, ${surfaceColor}, #fdf2f8); padding: 24px; border-radius: 16px; box-shadow: 0 4px 12px rgba(217, 70, 239, 0.15); border: 2px solid #fbcfe8;">
+              <div style="font-size: ${baseSize * 2.5}px; margin-bottom: 8px; filter: drop-shadow(0 2px 4px rgba(239, 68, 68, 0.3));">⚠️</div>
+              <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 8px; font-weight: 600;">Estoque Baixo</p>
+              <p style="font-size: ${baseSize * 1.75}px; color: ${lowStockProducts.length > 0 ? '#ef4444' : textColor}; font-weight: 700;">${lowStockProducts.length}</p>
+            </div>
+          </div>
+          
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px; margin-bottom: 32px;">
+            <div style="background-color: ${surfaceColor}; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              <h3 style="font-size: ${baseSize * 1.25}px; color: ${textColor}; font-weight: 600; margin-bottom: 16px;">Vendas por Mês</h3>
+              <div class="chart-container">
+                <canvas id="salesChart"></canvas>
+              </div>
+            </div>
+            
+            <div style="background-color: ${surfaceColor}; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              <h3 style="font-size: ${baseSize * 1.25}px; color: ${textColor}; font-weight: 600; margin-bottom: 16px;">Produtos por Categoria</h3>
+              <div class="chart-container">
+                <canvas id="categoryChart"></canvas>
+              </div>
+            </div>
+          </div>
+          
+          ${lowStockProducts.length > 0 ? `
+            <div style="background-color: ${surfaceColor}; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              <h3 style="font-size: ${baseSize * 1.25}px; color: ${textColor}; font-weight: 600; margin-bottom: 16px;">⚠️ Produtos com Estoque Baixo</h3>
+              <div style="display: grid; gap: 12px;">
+                ${lowStockProducts.map(product => `
+                  <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background-color: ${config.background_color || defaultConfig.background_color}; border-radius: 8px;">
+                    <div>
+                      <p style="font-size: ${baseSize}px; color: ${textColor}; font-weight: 500;">${product.name} ${product.size ? `(${product.size})` : ''}</p>
+                      <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7;">${product.category}</p>
+                    </div>
+                    <div style="text-align: right;">
+                      <p style="font-size: ${baseSize * 1.25}px; color: #ef4444; font-weight: 700;">${product.stock} un.</p>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderCharts() {
+      const sales = allData.filter(item => item.type === 'sale');
+      const products = allData.filter(item => item.type === 'product');
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      const secondaryColor = config.secondary_action_color || defaultConfig.secondary_action_color;
+      
+      const salesByMonth = {};
+      sales.forEach(sale => {
+        const date = new Date(sale.saleDate);
+        const monthYear = `${date.getMonth() + 1}/${date.getFullYear()}`;
+        salesByMonth[monthYear] = (salesByMonth[monthYear] || 0) + sale.totalAmount;
+      });
+      
+      const salesCanvas = document.getElementById('salesChart');
+      if (salesCanvas && salesCanvas.getContext && Object.keys(salesByMonth).length > 0) {
+        if (salesChart) {
+          salesChart.destroy();
+          salesChart = null;
+        }
+        
+        try {
+          salesChart = new Chart(salesCanvas.getContext('2d'), {
+            type: 'line',
+            data: {
+              labels: Object.keys(salesByMonth),
+              datasets: [{
+                label: 'Vendas (R$)',
+                data: Object.values(salesByMonth),
+                borderColor: primaryColor,
+                backgroundColor: primaryColor + '20',
+                tension: 0.4,
+                fill: true
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false }
+              }
+            }
+          });
+        } catch (error) {
+          console.error('Erro ao criar gráfico de vendas:', error);
+        }
+      }
+      
+      const categoryCount = {};
+      products.forEach(product => {
+        categoryCount[product.category] = (categoryCount[product.category] || 0) + 1;
+      });
+      
+      const categoryCanvas = document.getElementById('categoryChart');
+      if (categoryCanvas && categoryCanvas.getContext && Object.keys(categoryCount).length > 0) {
+        if (categoryChart) {
+          categoryChart.destroy();
+          categoryChart = null;
+        }
+        
+        try {
+          categoryChart = new Chart(categoryCanvas.getContext('2d'), {
+            type: 'doughnut',
+            data: {
+              labels: Object.keys(categoryCount),
+              datasets: [{
+                data: Object.values(categoryCount),
+                backgroundColor: [primaryColor, secondaryColor, '#10b981', '#f59e0b', '#ef4444']
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false
+            }
+          });
+        } catch (error) {
+          console.error('Erro ao criar gráfico de categorias:', error);
+        }
+      }
+    }
+
+    function renderInventory() {
+      const products = allData.filter(item => item.type === 'product');
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      
+      const categories = ['Sexshop', 'Lingeries', 'Pijamas', 'Cestas', 'Mimos Românticos', 'Outros'];
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 1400px; margin: 0 auto; padding: 24px;">
+          <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin-bottom: 24px;">Estoque por Categoria</h2>
+          
+          ${categories.map(category => {
+            const categoryProducts = products.filter(p => p.category === category);
+            const totalStock = categoryProducts.reduce((sum, p) => sum + p.stock, 0);
+            
+            return `
+              <div style="background-color: ${surfaceColor}; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 24px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+                  <h3 style="font-size: ${baseSize * 1.5}px; color: ${textColor}; font-weight: 600; margin: 0;">${category}</h3>
+                  <div style="text-align: right;">
+                    <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7;">Total em Estoque</p>
+                    <p style="font-size: ${baseSize * 1.5}px; color: ${primaryColor}; font-weight: 700;">${totalStock} unidades</p>
+                  </div>
+                </div>
+                
+                ${categoryProducts.length === 0 ? `
+                  <div style="text-align: center; padding: 32px;">
+                    <p style="font-size: ${baseSize}px; color: ${textColor}; opacity: 0.6;">Nenhum produto nesta categoria</p>
+                  </div>
+                ` : `
+                  <div style="overflow-x: auto;">
+                    <table style="width: 100%; border-collapse: collapse;">
+                      <thead>
+                        <tr style="border-bottom: 2px solid ${config.background_color || defaultConfig.background_color};">
+                          <th style="padding: 12px; text-align: left; font-size: ${baseSize * 0.9}px; color: ${textColor}; font-weight: 600;">Produto</th>
+                          <th style="padding: 12px; text-align: center; font-size: ${baseSize * 0.9}px; color: ${textColor}; font-weight: 600;">Tamanho</th>
+                          <th style="padding: 12px; text-align: center; font-size: ${baseSize * 0.9}px; color: ${textColor}; font-weight: 600;">Estoque</th>
+                          <th style="padding: 12px; text-align: right; font-size: ${baseSize * 0.9}px; color: ${textColor}; font-weight: 600;">Valor Venda</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${categoryProducts.map(product => `
+                          <tr style="border-bottom: 1px solid ${config.background_color || defaultConfig.background_color};">
+                            <td style="padding: 12px;">
+                              <div style="display: flex; align-items: center; gap: 12px;">
+                                <div style="width: 50px; height: 50px; background: linear-gradient(135deg, ${primaryColor}20, ${config.secondary_action_color || defaultConfig.secondary_action_color}20); border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: ${baseSize * 1.5}px;">
+                                  ${product.imageUrl && product.imageUrl.startsWith('data:image') ? 
+                                    `<img src="${product.imageUrl}" alt="${product.name}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'; this.parentElement.innerHTML='📦';">` : 
+                                    product.imageUrl ? '🖼️' : '📦'
+                                  }
+                                </div>
+                                <div>
+                                  <p style="font-size: ${baseSize}px; color: ${textColor}; font-weight: 500; margin-bottom: 4px;">${product.name}</p>
+                                  <p style="font-size: ${baseSize * 0.8}px; color: ${textColor}; opacity: 0.6;">${product.description}</p>
+                                </div>
+                              </div>
+                            </td>
+                            <td style="padding: 12px; text-align: center;">
+                              <span style="display: inline-block; padding: 4px 12px; background-color: ${config.background_color || defaultConfig.background_color}; border-radius: 8px; font-size: ${baseSize * 0.85}px; color: ${textColor}; font-weight: 600;">${product.size || 'N/A'}</span>
+                            </td>
+                            <td style="padding: 12px; text-align: center;">
+                              <span style="font-size: ${baseSize * 1.1}px; color: ${product.stock < 5 ? '#ef4444' : textColor}; font-weight: 700;">${product.stock}</span>
+                            </td>
+                            <td style="padding: 12px; text-align: right;">
+                              <p style="font-size: ${baseSize}px; color: ${primaryColor}; font-weight: 700;">${formatCurrency(product.salePrice)}</p>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                `}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderProducts() {
+      const products = allData.filter(item => item.type === 'product');
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      const secondaryColor = config.secondary_action_color || defaultConfig.secondary_action_color;
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 1400px; margin: 0 auto; padding: 24px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 16px;">
+            <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin: 0;">Produtos</h2>
+            <button 
+              onclick="navigateTo('add-product')"
+              style="padding: 12px 24px; background-color: ${primaryColor}; color: white; border: none; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+            >
+              ➕ Adicionar Produto
+            </button>
+          </div>
+          
+          ${products.length === 0 ? `
+            <div style="background-color: ${surfaceColor}; padding: 48px; border-radius: 12px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              <div style="font-size: ${baseSize * 4}px; margin-bottom: 16px;">📦</div>
+              <p style="font-size: ${baseSize * 1.25}px; color: ${textColor}; margin-bottom: 8px;">Nenhum produto cadastrado</p>
+              <p style="font-size: ${baseSize}px; color: ${textColor}; opacity: 0.7;">Comece adicionando seu primeiro produto!</p>
+            </div>
+          ` : `
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px;">
+              ${products.map(product => `
+                <div class="card-hover" style="background-color: ${surfaceColor}; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+                  <div style="height: 200px; background: linear-gradient(135deg, ${primaryColor}20, ${secondaryColor}20); display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;">
+                    ${product.imageUrl && product.imageUrl.startsWith('data:image') ? 
+                      `<img src="${product.imageUrl}" alt="${product.name}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'; this.parentElement.innerHTML='<div style=\\'font-size: ${baseSize * 3}px;\\'>📦</div><div style=\\'font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-top: 8px;\\'>Sem imagem</div>';">` : 
+                      product.imageUrl ? 
+                        `<div style="text-align: center; padding: 20px;"><div style="font-size: ${baseSize * 3}px; margin-bottom: 8px;">🖼️</div><div style="font-size: ${baseSize * 0.75}px; color: ${textColor}; opacity: 0.7; word-break: break-all;">${product.imageUrl}</div></div>` : 
+                        `<div style="text-align: center;"><div style="font-size: ${baseSize * 3}px;">📦</div><div style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-top: 8px;">Sem imagem</div></div>`
+                    }
+                  </div>
+                  
+                  <div style="padding: 16px;">
+                    <div style="margin-bottom: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+                      <span style="display: inline-block; padding: 4px 12px; background-color: ${primaryColor}20; color: ${primaryColor}; border-radius: 12px; font-size: ${baseSize * 0.75}px; font-weight: 600;">${product.category}</span>
+                      ${product.size ? `<span style="display: inline-block; padding: 4px 12px; background-color: ${config.background_color || defaultConfig.background_color}; color: ${textColor}; border-radius: 12px; font-size: ${baseSize * 0.75}px; font-weight: 600;">${product.size}</span>` : ''}
+                    </div>
+                    
+                    <h3 style="font-size: ${baseSize * 1.1}px; color: ${textColor}; font-weight: 600; margin-bottom: 8px;">${product.name}</h3>
+                    <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 12px; line-height: 1.4;">${product.description}</p>
+                    
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                      <div>
+                        <p style="font-size: ${baseSize * 0.75}px; color: ${textColor}; opacity: 0.7;">Custo</p>
+                        <p style="font-size: ${baseSize}px; color: ${textColor}; font-weight: 600;">${formatCurrency(product.costPrice)}</p>
+                      </div>
+                      <div>
+                        <p style="font-size: ${baseSize * 0.75}px; color: ${textColor}; opacity: 0.7;">Venda</p>
+                        <p style="font-size: ${baseSize}px; color: ${primaryColor}; font-weight: 700;">${formatCurrency(product.salePrice)}</p>
+                      </div>
+                    </div>
+                    
+                    <div style="padding: 8px; background-color: ${product.stock < 5 ? '#fee' : config.background_color || defaultConfig.background_color}; border-radius: 8px; text-align: center;">
+                      <p style="font-size: ${baseSize * 0.85}px; color: ${product.stock < 5 ? '#c00' : textColor}; font-weight: 600;">
+                        Estoque: ${product.stock} unidades
+                      </p>
+                    </div>
+                    
+                    <button 
+                      onclick="deleteProduct('${product.__backendId}')"
+                      style="width: 100%; margin-top: 12px; padding: 10px; background-color: transparent; color: #ef4444; border: 2px solid #ef4444; border-radius: 8px; font-size: ${baseSize * 0.9}px; font-weight: 600; cursor: pointer;"
+                    >
+                      🗑️ Excluir
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderAddProduct() {
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 800px; margin: 0 auto; padding: 24px;">
+          <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin-bottom: 24px;">Adicionar Produto</h2>
+          
+          <div style="background-color: ${surfaceColor}; padding: 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+            <form id="productForm" onsubmit="handleAddProduct(event)">
+              <div style="margin-bottom: 20px;">
+                <label style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 12px; font-weight: 500;">Foto do Produto</label>
+                <div id="uploadArea" class="upload-area">
+                  <div style="font-size: ${baseSize * 3}px; margin-bottom: 12px;">📸</div>
+                  <p style="font-size: ${baseSize}px; color: ${textColor}; font-weight: 600; margin-bottom: 4px;">Clique para escolher uma foto</p>
+                  <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7;">Selecione uma imagem da sua galeria</p>
+                  <input type="file" id="productImage" accept="image/*" style="display: none;">
+                </div>
+                <div id="imagePreview" style="display: none; margin-top: 12px; position: relative;">
+                  <img id="previewImg" class="image-preview" style="width: 100%; max-height: 300px; object-fit: cover; border-radius: 8px;">
+                  <button type="button" onclick="removeImage()" style="position: absolute; top: 8px; right: 8px; padding: 8px 12px; background-color: #ef4444; color: white; border: none; border-radius: 8px; font-size: ${baseSize * 0.85}px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">🗑️ Remover</button>
+                </div>
+              </div>
+
+              <div style="margin-bottom: 20px;">
+                <label for="productName" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Nome do Produto</label>
+                <input 
+                  type="text" 
+                  id="productName" 
+                  required
+                  style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                  placeholder="Ex: Lingerie Vermelha"
+                />
+              </div>
+              
+              <div style="margin-bottom: 20px;">
+                <label for="productCategory" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Categoria</label>
+                <select 
+                  id="productCategory" 
+                  required
+                  onchange="updateSizeOptions()"
+                  style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                >
+                  <option value="">Selecione uma categoria</option>
+                  <option value="Sexshop">Sexshop</option>
+                  <option value="Lingeries">Lingeries</option>
+                  <option value="Pijamas">Pijamas</option>
+                  <option value="Cestas">Cestas</option>
+                  <option value="Mimos Românticos">Mimos Românticos</option>
+                  <option value="Outros">Outros</option>
+                </select>
+              </div>
+
+              <div style="margin-bottom: 20px;">
+                <label for="productSize" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Tamanho</label>
+                <select 
+                  id="productSize" 
+                  required
+                  style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                >
+                  <option value="">Selecione uma categoria primeiro</option>
+                </select>
+              </div>
+              
+              <div style="margin-bottom: 20px;">
+                <label for="productDescription" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Descrição</label>
+                <textarea 
+                  id="productDescription" 
+                  required
+                  rows="3"
+                  style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor}; resize: vertical;"
+                  placeholder="Descreva o produto..."
+                ></textarea>
+              </div>
+              
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px;">
+                <div>
+                  <label for="productCost" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Valor de Custo</label>
+                  <input 
+                    type="text" 
+                    id="productCost" 
+                    required
+                    style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                    placeholder="R$ 0,00"
+                    oninput="applyCurrencyMask(this)"
+                  />
+                </div>
+                
+                <div>
+                  <label for="productSale" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Valor de Venda</label>
+                  <input 
+                    type="text" 
+                    id="productSale" 
+                    required
+                    style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                    placeholder="R$ 0,00"
+                    oninput="applyCurrencyMask(this)"
+                  />
+                </div>
+              </div>
+              
+              <div style="margin-bottom: 24px;">
+                <label for="productStock" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Quantidade em Estoque</label>
+                <input 
+                  type="number" 
+                  id="productStock" 
+                  required
+                  min="0"
+                  style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                  placeholder="0"
+                />
+              </div>
+              
+              <div style="display: flex; gap: 12px;">
+                <button 
+                  type="submit" 
+                  id="submitProductButton"
+                  style="flex: 1; padding: 14px; background-color: ${primaryColor}; color: white; border: none; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+                >
+                  ✅ Salvar Produto
+                </button>
+                
+                <button 
+                  type="button"
+                  onclick="navigateTo('products')"
+                  style="padding: 14px 24px; background-color: transparent; color: ${textColor}; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function setupImageUpload() {
+      const uploadArea = document.getElementById('uploadArea');
+      const fileInput = document.getElementById('productImage');
+      const imagePreview = document.getElementById('imagePreview');
+      const previewImg = document.getElementById('previewImg');
+      
+      uploadArea.onclick = () => fileInput.click();
+      
+      fileInput.onchange = (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          // Converte para base64 para exibição (compatível com CSP)
+          const reader = new FileReader();
+          reader.onload = (event) => {
+            selectedImageData = {
+              base64: event.target.result,
+              fileName: file.name
+            };
+            previewImg.src = selectedImageData.base64;
+            uploadArea.style.display = 'none';
+            imagePreview.style.display = 'block';
+            
+            console.log('📸 Imagem carregada:', selectedImageData.fileName);
+          };
+          reader.readAsDataURL(file);
+        }
+      };
+    }
+
+    function removeImage() {
+      selectedImageData = null;
+      document.getElementById('uploadArea').style.display = 'block';
+      document.getElementById('imagePreview').style.display = 'none';
+      document.getElementById('productImage').value = '';
+    }
+
+    function updateSizeOptions() {
+      const category = document.getElementById('productCategory').value;
+      const sizeSelect = document.getElementById('productSize');
+      
+      sizeSelect.innerHTML = '';
+      
+      if (category && SIZES[category]) {
+        SIZES[category].forEach(size => {
+          const option = document.createElement('option');
+          option.value = size;
+          option.textContent = size;
+          sizeSelect.appendChild(option);
+        });
+      } else {
+        sizeSelect.innerHTML = '<option value="">Selecione uma categoria primeiro</option>';
+      }
+    }
+
+    async function handleAddProduct(event) {
+      event.preventDefault();
+      
+      if (allData.filter(item => item.type === 'product').length >= 999) {
+        showMessage('Limite de 999 produtos atingido. Exclua alguns produtos primeiro.', 'error');
+        return;
+      }
+      
+      const button = document.getElementById('submitProductButton');
+      button.disabled = true;
+      button.innerHTML = '<div class="loading-spinner" style="margin: 0 auto;"></div>';
+      
+      const nameValue = document.getElementById('productName').value.trim();
+      const categoryValue = document.getElementById('productCategory').value.trim();
+      const sizeValue = document.getElementById('productSize').value.trim();
+      const descriptionValue = document.getElementById('productDescription').value.trim();
+      const costValue = document.getElementById('productCost').value.trim();
+      const saleValue = document.getElementById('productSale').value.trim();
+      const stockValue = document.getElementById('productStock').value.trim();
+      
+      if (!nameValue || !categoryValue || !sizeValue || !descriptionValue || !costValue || !saleValue || !stockValue) {
+        button.disabled = false;
+        button.innerHTML = '✅ Salvar Produto';
+        showMessage('Preencha todos os campos obrigatórios.', 'error');
+        return;
+      }
+      
+      const costPrice = parseCurrency(costValue);
+      const salePrice = parseCurrency(saleValue);
+      const stock = parseInt(stockValue, 10);
+      
+      if (isNaN(costPrice) || costPrice <= 0 || isNaN(salePrice) || salePrice <= 0 || isNaN(stock) || stock < 0) {
+        button.disabled = false;
+        button.innerHTML = '✅ Salvar Produto';
+        showMessage('Valores inválidos. Verifique os campos numéricos.', 'error');
+        return;
+      }
+      
+      const productData = {
+        type: 'product',
+        name: nameValue,
+        category: categoryValue,
+        size: sizeValue,
+        description: descriptionValue,
+        imageUrl: selectedImageData ? selectedImageData.base64 : '',
+        costPrice: costPrice,
+        salePrice: salePrice,
+        stock: stock,
+        createdAt: new Date().toISOString()
+      };
+      
+      console.log('📦 Produto a ser salvo:', productData);
+      
+      const result = await window.dataSdk.create(productData);
+      
+      if (result.isOk) {
+        console.log('✅ Produto salvo com sucesso!');
+        selectedImageData = null;
+        navigateTo('products');
+      } else {
+        console.error('❌ Erro ao salvar:', result.error);
+        button.disabled = false;
+        button.innerHTML = '✅ Salvar Produto';
+        showMessage('Erro ao salvar: ' + (result.error?.message || 'Verifique os dados.'), 'error');
+      }
+    }
+
+    async function deleteProduct(backendId) {
+      const product = allData.find(item => item.__backendId === backendId);
+      if (!product) return;
+      
+      const confirmDiv = document.createElement('div');
+      confirmDiv.style.cssText = `position: fixed; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px;`;
+      
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      
+      confirmDiv.innerHTML = `
+        <div style="background: linear-gradient(135deg, ${surfaceColor}, #fdf2f8); padding: 36px; border-radius: 20px; max-width: 420px; width: 100%; box-shadow: 0 8px 24px rgba(217, 70, 239, 0.25); border: 3px solid #f9a8d4;">
+          <div style="text-align: center; margin-bottom: 20px;">
+            <div style="font-size: ${baseSize * 3}px; margin-bottom: 12px; filter: drop-shadow(0 4px 6px rgba(239, 68, 68, 0.3));">💔</div>
+            <h3 style="font-size: ${baseSize * 1.5}px; color: ${textColor}; font-weight: 700; margin-bottom: 12px;">Confirmar Exclusão</h3>
+            <p style="font-size: ${baseSize}px; color: ${textColor}; opacity: 0.8; line-height: 1.5;">Tem certeza que deseja excluir<br><strong style="color: ${config.primary_action_color || defaultConfig.primary_action_color};">"${product.name}"</strong>?</p>
+          </div>
+          <div style="display: flex; gap: 12px;">
+            <button id="confirmDelete" style="flex: 1; padding: 14px; background: linear-gradient(135deg, #ef4444, #dc2626); color: white; border: none; border-radius: 12px; font-size: ${baseSize}px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 8px rgba(239, 68, 68, 0.3); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 12px rgba(239, 68, 68, 0.4)';" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 8px rgba(239, 68, 68, 0.3)';">🗑️ Excluir</button>
+            <button id="cancelDelete" style="flex: 1; padding: 14px; background-color: transparent; color: ${textColor}; border: 2px solid #f9a8d4; border-radius: 12px; font-size: ${baseSize}px; font-weight: 700; cursor: pointer; transition: all 0.3s;" onmouseover="this.style.backgroundColor='#fdf2f8'; this.style.borderColor='${config.primary_action_color || defaultConfig.primary_action_color}';" onmouseout="this.style.backgroundColor='transparent'; this.style.borderColor='#f9a8d4';">Cancelar</button>
+          </div>
+        </div>
+      `;
+      
+      document.body.appendChild(confirmDiv);
+      
+      document.getElementById('confirmDelete').onclick = async () => {
+        document.getElementById('confirmDelete').innerHTML = '<div class="loading-spinner" style="margin: 0 auto;"></div>';
+        const result = await window.dataSdk.delete(product);
+        document.body.removeChild(confirmDiv);
+        if (!result.isOk) {
+          showMessage('Erro ao excluir produto.', 'error');
+        }
+      };
+      
+      document.getElementById('cancelDelete').onclick = () => {
+        document.body.removeChild(confirmDiv);
+      };
+    }
+
+    function renderSales() {
+      const sales = allData.filter(item => item.type === 'sale').sort((a, b) => new Date(b.saleDate) - new Date(a.saleDate));
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 1400px; margin: 0 auto; padding: 24px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 16px;">
+            <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin: 0;">Vendas</h2>
+            <button 
+              onclick="navigateTo('add-sale')"
+              style="padding: 12px 24px; background-color: ${primaryColor}; color: white; border: none; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+            >
+              ➕ Registrar Venda
+            </button>
+          </div>
+          
+          ${sales.length === 0 ? `
+            <div style="background-color: ${surfaceColor}; padding: 48px; border-radius: 12px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              <div style="font-size: ${baseSize * 4}px; margin-bottom: 16px;">💰</div>
+              <p style="font-size: ${baseSize * 1.25}px; color: ${textColor}; margin-bottom: 8px;">Nenhuma venda registrada</p>
+              <p style="font-size: ${baseSize}px; color: ${textColor}; opacity: 0.7;">Comece registrando sua primeira venda!</p>
+            </div>
+          ` : `
+            <div style="background-color: ${surfaceColor}; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+              ${sales.map((sale, index) => `
+                <div style="padding: 20px; border-bottom: ${index < sales.length - 1 ? '1px solid #e2e8f0' : 'none'};">
+                  <div style="display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 16px;">
+                    <div style="flex: 1; min-width: 200px;">
+                      <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 4px;">
+                        ${new Date(sale.saleDate).toLocaleDateString('pt-BR')}
+                      </p>
+                      <p style="font-size: ${baseSize * 1.1}px; color: ${textColor}; font-weight: 600; margin-bottom: 8px;">
+                        ${sale.customerName || 'Cliente não informado'}
+                      </p>
+                      <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                        ${(() => {
+                          try {
+                            const products = JSON.parse(sale.productsData || '[]');
+                            return products.map(p => `
+                              <span style="display: inline-block; padding: 4px 12px; background-color: ${config.background_color || defaultConfig.background_color}; border-radius: 12px; font-size: ${baseSize * 0.75}px;">
+                                ${p.productName} (${p.quantity}x)
+                              </span>
+                            `).join('');
+                          } catch (e) {
+                            return '<span style="font-size: ' + baseSize * 0.75 + 'px; opacity: 0.7;">Produtos não disponíveis</span>';
+                          }
+                        })()}
+                      </div>
+                    </div>
+                    
+                    <div style="text-align: right;">
+                      <p style="font-size: ${baseSize * 0.85}px; color: ${textColor}; opacity: 0.7; margin-bottom: 4px;">Total</p>
+                      <p style="font-size: ${baseSize * 1.5}px; color: ${primaryColor}; font-weight: 700;">${formatCurrency(sale.totalAmount)}</p>
+                      <p style="font-size: ${baseSize * 0.85}px; color: #10b981; margin-top: 4px;">Lucro: ${formatCurrency(sale.totalAmount - sale.totalCost)}</p>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderAddSale() {
+      const products = allData.filter(item => item.type === 'product' && item.stock > 0);
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const surfaceColor = config.surface_color || defaultConfig.surface_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+      
+      return `
+        ${renderNavigation()}
+        
+        <div style="max-width: 800px; margin: 0 auto; padding: 24px;">
+          <h2 style="font-size: ${baseSize * 2}px; color: ${textColor}; font-weight: 700; margin-bottom: 24px;">Registrar Venda</h2>
+          
+          <div style="background-color: ${surfaceColor}; padding: 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+            ${products.length === 0 ? `
+              <div style="text-align: center; padding: 32px;">
+                <div style="font-size: ${baseSize * 3}px; margin-bottom: 16px;">📦</div>
+                <p style="font-size: ${baseSize * 1.1}px; color: ${textColor}; margin-bottom: 8px;">Nenhum produto disponível</p>
+                <p style="font-size: ${baseSize * 0.9}px; color: ${textColor}; opacity: 0.7; margin-bottom: 24px;">Adicione produtos com estoque para registrar vendas</p>
+                <button 
+                  onclick="navigateTo('add-product')"
+                  style="padding: 12px 24px; background-color: ${primaryColor}; color: white; border: none; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+                >
+                  Adicionar Produto
+                </button>
+              </div>
+            ` : `
+              <form id="saleForm" onsubmit="handleAddSale(event)">
+                <div style="margin-bottom: 20px;">
+                  <label for="saleDate" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Data da Venda</label>
+                  <input 
+                    type="date" 
+                    id="saleDate" 
+                    required
+                    value="${new Date().toISOString().split('T')[0]}"
+                    style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                  />
+                </div>
+                
+                <div style="margin-bottom: 20px;">
+                  <label for="customerName" style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 8px; font-weight: 500;">Nome do Cliente (opcional)</label>
+                  <input 
+                    type="text" 
+                    id="customerName"
+                    style="width: 100%; padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; color: ${textColor};"
+                    placeholder="Digite o nome do cliente"
+                  />
+                </div>
+                
+                <div style="margin-bottom: 20px;">
+                  <label style="display: block; font-size: ${baseSize * 0.9}px; color: ${textColor}; margin-bottom: 12px; font-weight: 500;">Produtos</label>
+                  <div id="saleProducts"></div>
+                  <button 
+                    type="button"
+                    onclick="addProductToSale()"
+                    style="width: 100%; margin-top: 12px; padding: 10px; background-color: transparent; color: ${primaryColor}; border: 2px dashed ${primaryColor}; border-radius: 8px; font-size: ${baseSize * 0.9}px; font-weight: 600; cursor: pointer;"
+                  >
+                    ➕ Adicionar Produto
+                  </button>
+                </div>
+                
+                <div style="padding: 20px; background-color: ${config.background_color || defaultConfig.background_color}; border-radius: 8px; margin-bottom: 24px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <p style="font-size: ${baseSize * 1.1}px; color: ${textColor}; font-weight: 600;">Total da Venda:</p>
+                    <p id="saleTotal" style="font-size: ${baseSize * 1.75}px; color: ${primaryColor}; font-weight: 700;">${formatCurrency(0)}</p>
+                  </div>
+                </div>
+                
+                <div style="display: flex; gap: 12px;">
+                  <button 
+                    type="submit" 
+                    id="submitSaleButton"
+                    style="flex: 1; padding: 14px; background-color: ${primaryColor}; color: white; border: none; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+                  >
+                    ✅ Registrar Venda
+                  </button>
+                  
+                  <button 
+                    type="button"
+                    onclick="navigateTo('sales')"
+                    style="padding: 14px 24px; background-color: transparent; color: ${textColor}; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer;"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    let saleProductCount = 0;
+
+    function addProductToSale() {
+      const products = allData.filter(item => item.type === 'product' && item.stock > 0);
+      const container = document.getElementById('saleProducts');
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const textColor = config.text_color || defaultConfig.text_color;
+      
+      const productDiv = document.createElement('div');
+      productDiv.id = `saleProduct${saleProductCount}`;
+      productDiv.style.cssText = `display: grid; grid-template-columns: 2fr 1fr auto; gap: 12px; margin-bottom: 12px; align-items: end;`;
+      
+      productDiv.innerHTML = `
+        <div>
+          <label style="display: block; font-size: ${baseSize * 0.85}px; color: ${textColor}; margin-bottom: 6px; font-weight: 500;">Produto</label>
+          <select 
+            class="sale-product-select"
+            onchange="updateSaleTotal()"
+            required
+            style="width: 100%; padding: 10px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize * 0.9}px; color: ${textColor};"
+          >
+            <option value="">Selecione</option>
+            ${products.map(p => `<option value="${p.__backendId}" data-price="${p.salePrice}" data-cost="${p.costPrice}" data-stock="${p.stock}">${p.name} ${p.size ? `(${p.size})` : ''} - ${p.stock} un.</option>`).join('')}
+          </select>
+        </div>
+        
+        <div>
+          <label style="display: block; font-size: ${baseSize * 0.85}px; color: ${textColor}; margin-bottom: 6px; font-weight: 500;">Qtd</label>
+          <input 
+            type="number" 
+            class="sale-product-quantity"
+            min="1"
+            value="1"
+            onchange="updateSaleTotal()"
+            required
+            style="width: 100%; padding: 10px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: ${baseSize * 0.9}px; color: ${textColor};"
+          />
+        </div>
+        
+        <button 
+          type="button"
+          onclick="removeProductFromSale(${saleProductCount})"
+          style="padding: 10px 16px; background-color: transparent; color: #ef4444; border: 2px solid #ef4444; border-radius: 8px; font-size: ${baseSize * 0.9}px; cursor: pointer;"
+        >
+          🗑️
+        </button>
+      `;
+      
+      container.appendChild(productDiv);
+      saleProductCount++;
+      updateSaleTotal();
+    }
+
+    function removeProductFromSale(id) {
+      const element = document.getElementById(`saleProduct${id}`);
+      if (element) {
+        element.remove();
+        updateSaleTotal();
+      }
+    }
+
+    function updateSaleTotal() {
+      const selects = document.querySelectorAll('.sale-product-select');
+      const quantities = document.querySelectorAll('.sale-product-quantity');
+      let total = 0;
+      
+      selects.forEach((select, index) => {
+        if (select.value) {
+          const option = select.options[select.selectedIndex];
+          const price = parseFloat(option.dataset.price);
+          const quantity = parseInt(quantities[index].value) || 0;
+          const stock = parseInt(option.dataset.stock);
+          
+          if (quantity > stock) {
+            quantities[index].value = stock;
+          }
+          
+          total += price * Math.min(quantity, stock);
+        }
+      });
+      
+      const totalElement = document.getElementById('saleTotal');
+      if (totalElement) {
+        totalElement.textContent = formatCurrency(total);
+      }
+    }
+
+    async function handleAddSale(event) {
+      event.preventDefault();
+      
+      if (allData.filter(item => item.type === 'sale').length >= 999) {
+        showMessage('Limite de 999 vendas atingido.', 'error');
+        return;
+      }
+      
+      const button = document.getElementById('submitSaleButton');
+      button.disabled = true;
+      button.innerHTML = '<div class="loading-spinner" style="margin: 0 auto;"></div>';
+      
+      const selects = document.querySelectorAll('.sale-product-select');
+      const quantities = document.querySelectorAll('.sale-product-quantity');
+      
+      if (selects.length === 0) {
+        button.disabled = false;
+        button.textContent = '✅ Registrar Venda';
+        showMessage('Adicione pelo menos um produto à venda.', 'error');
+        return;
+      }
+      
+      const saleProducts = [];
+      let totalAmount = 0;
+      let totalCost = 0;
+      
+      for (let i = 0; i < selects.length; i++) {
+        if (selects[i].value) {
+          const option = selects[i].options[selects[i].selectedIndex];
+          const productBackendId = selects[i].value;
+          const quantity = parseInt(quantities[i].value);
+          const price = parseFloat(option.dataset.price);
+          const cost = parseFloat(option.dataset.cost);
+          const productName = option.text.split(' - ')[0];
+          
+          saleProducts.push({
+            productBackendId: productBackendId,
+            productName: productName,
+            quantity: quantity,
+            unitPrice: price
+          });
+          
+          totalAmount += price * quantity;
+          totalCost += cost * quantity;
+          
+          const product = allData.find(item => item.type === 'product' && item.__backendId === productBackendId);
+          if (product) {
+            product.stock -= quantity;
+            await window.dataSdk.update(product);
+          }
+        }
+      }
+      
+      if (saleProducts.length === 0) {
+        button.disabled = false;
+        button.textContent = '✅ Registrar Venda';
+        showMessage('Selecione pelo menos um produto.', 'error');
+        return;
+      }
+      
+      const saleData = {
+        type: 'sale',
+        saleDate: document.getElementById('saleDate').value,
+        customerName: document.getElementById('customerName').value || '',
+        productsData: JSON.stringify(saleProducts),
+        totalAmount: totalAmount,
+        totalCost: totalCost,
+        createdAt: new Date().toISOString()
+      };
+      
+      const result = await window.dataSdk.create(saleData);
+      
+      if (result.isOk) {
+        navigateTo('sales');
+      } else {
+        button.disabled = false;
+        button.textContent = '✅ Registrar Venda';
+        showMessage('Erro ao registrar venda. Tente novamente.', 'error');
+      }
+    }
+
+    function showMessage(message, type) {
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const toast = document.createElement('div');
+      toast.style.cssText = `position: fixed; top: 20px; right: 20px; padding: 18px 28px; background: ${type === 'error' ? 'linear-gradient(135deg, #fecdd3, #fda4af)' : 'linear-gradient(135deg, #d1fae5, #a7f3d0)'}; color: ${type === 'error' ? '#7f1d1d' : '#064e3b'}; border-radius: 16px; box-shadow: 0 6px 16px rgba(217, 70, 239, 0.25); z-index: 1000; font-size: ${baseSize}px; max-width: 400px; font-weight: 600; border: 2px solid ${type === 'error' ? '#f87171' : '#34d399'};`;
+      toast.textContent = (type === 'error' ? '❌ ' : '✅ ') + message;
+      document.body.appendChild(toast);
+      
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.3s';
+        setTimeout(() => document.body.removeChild(toast), 300);
+      }, 3000);
+    }
+
+    initApp();
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'99ba920d14bdae1a',t:'MTc2MjY2MjU4MS4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
